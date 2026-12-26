@@ -182,10 +182,15 @@ class TodayDataRepository {
             dto.hourly?.precipitationProbability?.getOrNull(currentIdx + offset)
         }.maxOrNull() ?: if (precip > 0.1) 80 else 15
 
+        val twelveHourFmt = DateTimeFormatter.ofPattern("h:mm a")
+        val hourlyHourFmt = DateTimeFormatter.ofPattern("h a")
+
         val hourlyPoints = (1..8).mapNotNull { offset ->
             val idx = currentIdx + offset
             val timeStr = hourlyTimes.getOrNull(idx) ?: return@mapNotNull null
-            val hourLabel = timeStr.substringAfter('T').take(5)
+            val hourLabel = runCatching {
+                LocalDateTime.parse(timeStr).format(hourlyHourFmt)
+            }.getOrElse { timeStr.substringAfter('T').take(5) }
             HourlyForecastPoint(
                 hourLabel = hourLabel,
                 tempC = dto.hourly?.temperature2m?.getOrNull(idx) ?: temp,
@@ -194,8 +199,12 @@ class TodayDataRepository {
             )
         }
 
-        val sunrise = dto.daily?.sunrise?.firstOrNull()?.substringAfter('T')?.take(5) ?: "06:15"
-        val sunset = dto.daily?.sunset?.firstOrNull()?.substringAfter('T')?.take(5) ?: "18:05"
+        val sunrise = dto.daily?.sunrise?.firstOrNull()?.let { raw ->
+            runCatching { LocalDateTime.parse(raw).format(twelveHourFmt) }.getOrNull()
+        } ?: "6:15 AM"
+        val sunset = dto.daily?.sunset?.firstOrNull()?.let { raw ->
+            runCatching { LocalDateTime.parse(raw).format(twelveHourFmt) }.getOrNull()
+        } ?: "6:05 PM"
 
         val weatherType = mapWmoToWeatherType(wmo, isDay, windSpeed, precip)
         val conditionLabel = mapWmoToLabel(wmo, windSpeed)

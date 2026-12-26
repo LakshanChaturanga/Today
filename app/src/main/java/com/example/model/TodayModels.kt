@@ -69,8 +69,8 @@ data class WeatherData(
     val weatherType: WeatherType = WeatherType.PARTLY_CLOUDY,
     val uvIndex: Double = 5.2,
     val visibilityKm: Double = 16.0,
-    val sunriseText: String = "06:18",
-    val sunsetText: String = "18:04",
+    val sunriseText: String = "06:18 AM",
+    val sunsetText: String = "06:04 PM",
     val isDaylight: Boolean = true,
     val umbrellaStatus: UmbrellaStatus = UmbrellaStatus.NO_UMBRELLA_NEEDED,
     val umbrellaAdvice: String = "Clear skies expected. No umbrella needed.",
@@ -134,6 +134,17 @@ data class PlanetaryBodyState(
     val orbitalPeriodDays: Double
 )
 
+data class MoonSkyPosition(
+    val azimuthDeg: Double = 110.0,
+    val altitudeDeg: Double = 32.0,
+    val azimuthCardinal: String = "ESE",
+    val isAboveHorizon: Boolean = true,
+    val illuminationPercent: Int = 82,
+    val phaseName: String = "Waning Gibbous",
+    val ageDays: Double = 17.5,
+    val distanceKm: Int = 384400
+)
+
 data class DaySpecialities(
     val date: LocalDate = LocalDate.now(),
     val isPoyaToday: Boolean = false,
@@ -173,6 +184,11 @@ data class SensorTelemetry(
     val gyroX: Float = 0f,
     val gyroY: Float = 0f,
     val gyroZ: Float = 0f,
+    val gyroYawDeg: Float = 0f,
+    val gyroPitchDeg: Float = 26f,
+    val gyroRollDeg: Float = 0f,
+    val devicePitchDeg: Float = 0f,
+    val deviceRollDeg: Float = 0f,
     val hasGyroscope: Boolean = false,
     val gravityX: Float = 0f,
     val gravityY: Float = 9.81f,
@@ -199,6 +215,7 @@ data class SensorTelemetry(
 )
 
 data class UserPreferences(
+    val isAppRunning: Boolean = true,
     val darkMode: Boolean = true,
     val useCelsius: Boolean = true,
     val clickSoundsEnabled: Boolean = true,

@@ -18,6 +18,7 @@ private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(na
 class UserPreferencesRepository(private val context: Context) {
 
     private object Keys {
+        val APP_RUNNING = booleanPreferencesKey("app_running")
         val DARK_MODE = booleanPreferencesKey("dark_mode")
         val USE_CELSIUS = booleanPreferencesKey("use_celsius")
         val CLICK_SOUNDS = booleanPreferencesKey("click_sounds")
@@ -31,6 +32,7 @@ class UserPreferencesRepository(private val context: Context) {
 
     val preferencesFlow: Flow<UserPreferences> = context.dataStore.data.map { prefs ->
         UserPreferences(
+            isAppRunning = prefs[Keys.APP_RUNNING] ?: true,
             darkMode = prefs[Keys.DARK_MODE] ?: true,
             useCelsius = prefs[Keys.USE_CELSIUS] ?: true,
             clickSoundsEnabled = prefs[Keys.CLICK_SOUNDS] ?: true,
@@ -41,6 +43,10 @@ class UserPreferencesRepository(private val context: Context) {
             homeLocationName = prefs[Keys.HOME_NAME] ?: "Not Set",
             lastDepartureAlertEpochMs = prefs[Keys.LAST_DEPARTURE_ALERT_MS] ?: 0L
         )
+    }
+
+    suspend fun setAppRunning(running: Boolean) {
+        context.dataStore.edit { it[Keys.APP_RUNNING] = running }
     }
 
     suspend fun setDarkMode(enabled: Boolean) {

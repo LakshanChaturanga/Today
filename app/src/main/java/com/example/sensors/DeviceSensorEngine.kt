@@ -32,13 +32,21 @@ class DeviceSensorEngine(private val context: Context) : SensorEventListener {
     private var hasMag = false
 
     private val rotationMatrix = FloatArray(9)
+    private val rvRotationMatrix = FloatArray(9)
     private val orientationAngles = FloatArray(3)
+
+    // Integrated Gyroscope orientation (degrees)
+    private var lastGyroTimestampNs = 0L
+    private var integratedYawDeg = 0f
+    private var integratedPitchDeg = 26f
+    private var integratedRollDeg = 0f
 
     private var isListening = false
 
     fun start() {
         if (isListening) return
         isListening = true
+        lastGyroTimestampNs = 0L
 
         val allSensors = sensorManager.getSensorList(Sensor.TYPE_ALL)
         val hasGyro = sensorManager.getDefaultSensor(Sensor.TYPE_GYROSCOPE) != null
@@ -67,6 +75,7 @@ class DeviceSensorEngine(private val context: Context) : SensorEventListener {
 
         val typesToRegister = listOf(
             Sensor.TYPE_GYROSCOPE to SensorManager.SENSOR_DELAY_GAME,
+            Sensor.TYPE_ROTATION_VECTOR to SensorManager.SENSOR_DELAY_GAME,
             Sensor.TYPE_GRAVITY to SensorManager.SENSOR_DELAY_GAME,
             Sensor.TYPE_ACCELEROMETER to SensorManager.SENSOR_DELAY_UI,
             Sensor.TYPE_MAGNETIC_FIELD to SensorManager.SENSOR_DELAY_UI,
@@ -88,7 +97,21 @@ class DeviceSensorEngine(private val context: Context) : SensorEventListener {
     fun stop() {
         if (!isListening) return
         isListening = false
+        lastGyroTimestampNs = 0L
         sensorManager.unregisterListener(this)
+    }
+
+    fun recenterGyro() {
+        integratedYawDeg = 0f
+        integratedPitchDeg = 26f
+        integratedRollDeg = 0f
+        _telemetry.update {
+            it.copy(
+                gyroYawDeg = integratedYawDeg,
+                gyroPitchDeg = integratedPitchDeg,
+                gyroRollDeg = integratedRollDeg
+            )
+        }
     }
 
     fun updateLocationTelemetry(
@@ -118,12 +141,48 @@ class DeviceSensorEngine(private val context: Context) : SensorEventListener {
     override fun onSensorChanged(event: SensorEvent) {
         when (event.sensor.type) {
             Sensor.TYPE_GYROSCOPE -> {
+                val gx = event.values[0]
+                val gy = event.values[1]
+                val gz = event.values[2]
+                if (lastGyroTimestampNs != 0L) {
+                    val dtSec = ((event.timestamp - lastGyroTimestampNs) * 1e-9f).coerceIn(0f, 0.1f)
+                    // Deadband tiny sensor noise < 0.015 rad/s for rock-steady minimal display
+                    val dx = if (kotlin.math.abs(gx) > 0.015f) Math.toDegrees((gx * dtSec).toDouble()).toFloat() else 0f
+                    val dy = if (kotlin.math.abs(gy) > 0.015f) Math.toDegrees((gy * dtSec).toDouble()).toFloat() else 0f
+                    val dz = if (kotlin.math.abs(gz) > 0.015f) Math.toDegrees((gz * dtSec).toDouble()).toFloat() else 0f
+
+                    integratedPitchDeg = (integratedPitchDeg - dx).coerceIn(-80f, 85f)
+                    integratedYawDeg = (integratedYawDeg + dy) % 360f
+                    integratedRollDeg = (integratedRollDeg + dz).coerceIn(-60f, 60f)
+                }
+                lastGyroTimestampNs = event.timestamp
                 _telemetry.update {
                     it.copy(
-                        gyroX = event.values[0],
-                        gyroY = event.values[1],
-                        gyroZ = event.values[2],
+                        gyroX = gx,
+                        gyroY = gy,
+                        gyroZ = gz,
+                        gyroYawDeg = integratedYawDeg,
+                        gyroPitchDeg = integratedPitchDeg,
+                        gyroRollDeg = integratedRollDeg,
                         hasGyroscope = true
+                    )
+                }
+            }
+
+            Sensor.TYPE_ROTATION_VECTOR -> {
+                SensorManager.getRotationMatrixFromVector(rvRotationMatrix, event.values)
+                SensorManager.getOrientation(rvRotationMatrix, orientationAngles)
+                val azimuth = ((Math.toDegrees(orientationAngles[0].toDouble()) + 360.0) % 360.0).toFloat()
+                // Pitch in device upright orientation: -90° = vertical upright, 0° = flat on table
+                val pitchUpDeg = (-Math.toDegrees(orientationAngles[1].toDouble())).toFloat()
+                val rollDeg = Math.toDegrees(orientationAngles[2].toDouble()).toFloat()
+
+                _telemetry.update {
+                    it.copy(
+                        compassHeadingDeg = azimuth,
+                        compassCardinal = cardinalDirection(azimuth),
+                        devicePitchDeg = pitchUpDeg,
+                        deviceRollDeg = rollDeg
                     )
                 }
             }
@@ -145,7 +204,7 @@ class DeviceSensorEngine(private val context: Context) : SensorEventListener {
                         hasGravitySensor = true
                     )
                 }
-                updateCompass()
+                updateCompassFallback()
             }
 
             Sensor.TYPE_ACCELEROMETER -> {
@@ -165,7 +224,7 @@ class DeviceSensorEngine(private val context: Context) : SensorEventListener {
                     )
                 }
                 if (!hasGravity) {
-                    updateCompass()
+                    updateCompassFallback()
                 }
             }
 
@@ -179,7 +238,7 @@ class DeviceSensorEngine(private val context: Context) : SensorEventListener {
                         magZ = event.values[2]
                     )
                 }
-                updateCompass()
+                updateCompassFallback()
             }
 
             Sensor.TYPE_PRESSURE -> {
@@ -217,16 +276,20 @@ class DeviceSensorEngine(private val context: Context) : SensorEventListener {
 
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
 
-    private fun updateCompass() {
+    private fun updateCompassFallback() {
         val baseAccel = if (hasGravity) gravityValues else if (hasAccel) accelValues else return
         if (!hasMag) return
         if (SensorManager.getRotationMatrix(rotationMatrix, null, baseAccel, magValues)) {
             SensorManager.getOrientation(rotationMatrix, orientationAngles)
             val azimuthDeg = ((Math.toDegrees(orientationAngles[0].toDouble()) + 360.0) % 360.0).toFloat()
+            val pitchUpDeg = (-Math.toDegrees(orientationAngles[1].toDouble())).toFloat()
+            val rollDeg = Math.toDegrees(orientationAngles[2].toDouble()).toFloat()
             _telemetry.update {
                 it.copy(
                     compassHeadingDeg = azimuthDeg,
-                    compassCardinal = cardinalDirection(azimuthDeg)
+                    compassCardinal = cardinalDirection(azimuthDeg),
+                    devicePitchDeg = pitchUpDeg,
+                    deviceRollDeg = rollDeg
                 )
             }
         }

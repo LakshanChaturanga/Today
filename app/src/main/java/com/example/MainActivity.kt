@@ -10,7 +10,9 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -18,10 +20,13 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Public
@@ -30,6 +35,7 @@ import androidx.compose.material.icons.outlined.WbSunny
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Notifications
+import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Sensors
 import androidx.compose.material.icons.rounded.VolumeOff
@@ -64,6 +70,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -202,6 +209,48 @@ fun TodayAppRoot(viewModel: TodayViewModel) {
                             )
                         },
                         navigationIcon = {
+                            // Whole App RUN / OFF Master Power Switch in the Top Bar
+                            Surface(
+                                shape = CircleShape,
+                                color = if (prefs.isAppRunning) {
+                                    MaterialTheme.colorScheme.tertiaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.errorContainer
+                                },
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (prefs.isAppRunning) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.error
+                                ),
+                                onClick = { viewModel.toggleAppRunning() },
+                                modifier = Modifier
+                                    .padding(start = 8.dp)
+                                    .testTag("app_master_power_button")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.PowerSettingsNew,
+                                        contentDescription = if (prefs.isAppRunning) "Turn whole app off" else "Turn whole app on",
+                                        tint = if (prefs.isAppRunning) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.error,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(5.dp))
+                                    Text(
+                                        text = if (prefs.isAppRunning) "RUN" else "OFF",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (prefs.isAppRunning) {
+                                            MaterialTheme.colorScheme.onTertiaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.onErrorContainer
+                                        }
+                                    )
+                                }
+                            }
+                        },
+                        actions = {
                             IconButton(
                                 onClick = { viewModel.toggleClickSounds() },
                                 modifier = Modifier.testTag("topbar_sound_toggle")
@@ -211,8 +260,6 @@ fun TodayAppRoot(viewModel: TodayViewModel) {
                                     contentDescription = stringResource(R.string.cd_toggle_sound)
                                 )
                             }
-                        },
-                        actions = {
                             IconButton(
                                 onClick = { viewModel.toggleDarkMode() },
                                 modifier = Modifier.testTag("topbar_theme_toggle")
@@ -229,7 +276,7 @@ fun TodayAppRoot(viewModel: TodayViewModel) {
                     )
                 },
                 bottomBar = {
-                    if (!useRail) {
+                    if (!useRail && prefs.isAppRunning) {
                         NavigationBar(
                             containerColor = MaterialTheme.colorScheme.surface
                         ) {
@@ -252,106 +299,169 @@ fun TodayAppRoot(viewModel: TodayViewModel) {
                     }
                 }
             ) { innerPadding ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(innerPadding)
-                ) {
-                    if (useRail) {
-                        NavigationRail(containerColor = MaterialTheme.colorScheme.surface) {
-                            destinations.forEach { dest ->
-                                val selected = currentRoute == dest.route
-                                NavigationRailItem(
-                                    selected = selected,
-                                    onClick = { navigateTo(dest.route) },
-                                    icon = {
-                                        Icon(
-                                            imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
-                                            contentDescription = stringResource(dest.labelRes)
-                                        )
-                                    },
-                                    label = { Text(stringResource(dest.labelRes)) },
-                                    modifier = Modifier.testTag("rail_${dest.route}")
-                                )
-                            }
-                        }
-                    }
-
-                    Column(
+                if (!prefs.isAppRunning) {
+                    AppStandbyScreen(
+                        onTurnOn = { viewModel.toggleAppRunning() },
                         modifier = Modifier
-                            .fillMaxSize(),
-                        horizontalAlignment = Alignment.CenterHorizontally
+                            .fillMaxSize()
+                            .padding(innerPadding)
+                    )
+                } else {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(innerPadding)
                     ) {
-                        // Active Emergency Natural Disaster Banner with 1-tap Silence
-                        AnimatedVisibility(visible = activeEmergency != null) {
-                            activeEmergency?.let { emergency ->
-                                EmergencyBanner(
-                                    alert = emergency,
-                                    onSilence = { viewModel.silenceEmergencyAlarm() }
-                                )
+                        if (useRail) {
+                            NavigationRail(containerColor = MaterialTheme.colorScheme.surface) {
+                                destinations.forEach { dest ->
+                                    val selected = currentRoute == dest.route
+                                    NavigationRailItem(
+                                        selected = selected,
+                                        onClick = { navigateTo(dest.route) },
+                                        icon = {
+                                            Icon(
+                                                imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
+                                                contentDescription = stringResource(dest.labelRes)
+                                            )
+                                        },
+                                        label = { Text(stringResource(dest.labelRes)) },
+                                        modifier = Modifier.testTag("rail_${dest.route}")
+                                    )
+                                }
                             }
                         }
 
-                        NavHost(
-                            navController = navController,
-                            startDestination = ROUTE_TODAY,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .widthIn(max = 760.dp)
+                        Column(
+                            modifier = Modifier.fillMaxSize(),
+                            horizontalAlignment = Alignment.CenterHorizontally
                         ) {
-                            composable(ROUTE_TODAY) {
-                                TodayDashboardScreen(
-                                    uiState = uiState,
-                                    prefs = prefs,
-                                    isDarkTheme = prefs.darkMode,
-                                    hardwareHumidity = telemetry.hardwareHumidityPercent,
-                                    gravityX = telemetry.gravityX,
-                                    gravityY = telemetry.gravityY,
-                                    onRequestLocationPermission = { permissionLauncher.launch(requiredPermissions) },
-                                    onRefresh = { viewModel.refreshEnvironment(force = true) },
-                                    onToggleUnit = { viewModel.toggleTemperatureUnit() },
-                                    onOpenCosmos = { navigateTo(ROUTE_COSMOS) },
-                                    onOpenAlerts = { navigateTo(ROUTE_ALERTS) },
-                                    onPlayClick = { viewModel.soundEngine.playClick() }
-                                )
+                            AnimatedVisibility(visible = activeEmergency != null) {
+                                activeEmergency?.let { emergency ->
+                                    EmergencyBanner(
+                                        alert = emergency,
+                                        onSilence = { viewModel.silenceEmergencyAlarm() }
+                                    )
+                                }
                             }
-                            composable(ROUTE_COSMOS) {
-                                CosmosScreen(
-                                    uiState = uiState,
-                                    gravityX = telemetry.gravityX,
-                                    gravityY = telemetry.gravityY,
-                                    onPlayClick = { viewModel.soundEngine.playClick() }
-                                )
-                            }
-                            composable(ROUTE_SENSORS) {
-                                SensorsScreen(
-                                    telemetry = telemetry,
-                                    uiState = uiState,
-                                    prefs = prefs,
-                                    onSetCurrentAsHome = { viewModel.setCurrentAsHome() },
-                                    onPlayClick = { viewModel.soundEngine.playClick() }
-                                )
-                            }
-                            composable(ROUTE_ALERTS) {
-                                AlertsScreen(
-                                    uiState = uiState,
-                                    prefs = prefs,
-                                    activeEmergency = activeEmergency,
-                                    onToggleDarkMode = { viewModel.toggleDarkMode() },
-                                    onToggleTempUnit = { viewModel.toggleTemperatureUnit() },
-                                    onToggleClickSounds = { viewModel.toggleClickSounds() },
-                                    onToggleAutoDeparture = { viewModel.toggleAutoDepartureAlerts() },
-                                    onToggleDisasterAlarm = { viewModel.toggleDisasterAlarmEnabled() },
-                                    onTriggerDisasterDrill = { viewModel.triggerDisasterAlarmDrill(it) },
-                                    onSilenceAlarm = { viewModel.silenceEmergencyAlarm() },
-                                    onSendTestDeparture = { viewModel.sendTestSmartDepartureNotification(it) },
-                                    onPlayClick = { viewModel.soundEngine.playClick() }
-                                )
+
+                            NavHost(
+                                navController = navController,
+                                startDestination = ROUTE_TODAY,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .widthIn(max = 760.dp)
+                            ) {
+                                composable(ROUTE_TODAY) {
+                                    TodayDashboardScreen(
+                                        uiState = uiState,
+                                        prefs = prefs,
+                                        telemetry = telemetry,
+                                        isDarkTheme = prefs.darkMode,
+                                        onRequestLocationPermission = { permissionLauncher.launch(requiredPermissions) },
+                                        onRefresh = { viewModel.refreshEnvironment(force = true) },
+                                        onToggleUnit = { viewModel.toggleTemperatureUnit() },
+                                        onOpenCosmos = { navigateTo(ROUTE_COSMOS) },
+                                        onOpenAlerts = { navigateTo(ROUTE_ALERTS) },
+                                        onPlayClick = { viewModel.soundEngine.playClick() }
+                                    )
+                                }
+                                composable(ROUTE_COSMOS) {
+                                    CosmosScreen(
+                                        uiState = uiState,
+                                        telemetry = telemetry,
+                                        onRecenterGyro = { viewModel.recenterGyro() },
+                                        onPlayClick = { viewModel.soundEngine.playClick() }
+                                    )
+                                }
+                                composable(ROUTE_SENSORS) {
+                                    SensorsScreen(
+                                        telemetry = telemetry,
+                                        uiState = uiState,
+                                        prefs = prefs,
+                                        onSetCurrentAsHome = { viewModel.setCurrentAsHome() },
+                                        onPlayClick = { viewModel.soundEngine.playClick() }
+                                    )
+                                }
+                                composable(ROUTE_ALERTS) {
+                                    AlertsScreen(
+                                        uiState = uiState,
+                                        prefs = prefs,
+                                        activeEmergency = activeEmergency,
+                                        onToggleDarkMode = { viewModel.toggleDarkMode() },
+                                        onToggleTempUnit = { viewModel.toggleTemperatureUnit() },
+                                        onToggleClickSounds = { viewModel.toggleClickSounds() },
+                                        onToggleAutoDeparture = { viewModel.toggleAutoDepartureAlerts() },
+                                        onToggleDisasterAlarm = { viewModel.toggleDisasterAlarmEnabled() },
+                                        onTriggerDisasterDrill = { viewModel.triggerDisasterAlarmDrill(it) },
+                                        onSilenceAlarm = { viewModel.silenceEmergencyAlarm() },
+                                        onSendTestDeparture = { viewModel.sendTestSmartDepartureNotification(it) },
+                                        onPlayClick = { viewModel.soundEngine.playClick() }
+                                    )
+                                }
                             }
                         }
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun AppStandbyScreen(
+    onTurnOn: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier.padding(24.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+            modifier = Modifier.widthIn(max = 360.dp)
+        ) {
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                modifier = Modifier.size(84.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Rounded.PowerSettingsNew,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.size(40.dp)
+                    )
+                }
+            }
+            Text(
+                text = "Today is OFF",
+                style = MaterialTheme.typography.headlineLarge,
+                fontWeight = FontWeight.Bold
+            )
+            Text(
+                text = "All hardware sensors, GPS tracking, background weather monitors, and animations are paused.",
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Button(
+                onClick = onTurnOn,
+                modifier = Modifier.testTag("standby_turn_on_button")
+            ) {
+                Icon(Icons.Rounded.PowerSettingsNew, contentDescription = null)
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("RUN Today")
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = stringResource(R.string.creator_credit),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
     }
 }

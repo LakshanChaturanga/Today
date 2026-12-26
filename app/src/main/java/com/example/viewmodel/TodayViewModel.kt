@@ -9,6 +9,7 @@ import com.example.alerts.DisasterAlarmService
 import com.example.alerts.NotificationHelper
 import com.example.astro.PlanetaryAstronomyEngine
 import com.example.data.TodayDataRepository
+import com.example.location.LocationMonitorService
 import com.example.location.OptimizedGpsTracker
 import com.example.model.AirPollutionData
 import com.example.model.AlertSeverity
@@ -16,6 +17,7 @@ import com.example.model.DaySpecialities
 import com.example.model.DisasterAlert
 import com.example.model.DisasterType
 import com.example.model.LightPollutionData
+import com.example.model.MoonSkyPosition
 import com.example.model.PlanetaryBodyState
 import com.example.model.SensorTelemetry
 import com.example.model.TrafficInfo
@@ -46,6 +48,7 @@ data class TodayUiState(
     val lightPollution: LightPollutionData = LightPollutionData(),
     val daySpecialities: DaySpecialities = PlanetaryAstronomyEngine.computeDaySpecialities(),
     val planetaryBodies: List<PlanetaryBodyState> = PlanetaryAstronomyEngine.computeSolarSystem(Instant.now()),
+    val moonSkyPosition: MoonSkyPosition = PlanetaryAstronomyEngine.computeMoonSkyPosition(Instant.now(), 6.9271, 79.8612),
     val earthRotationDeg: Double = PlanetaryAstronomyEngine.earthRotationAngleDeg(Instant.now()),
     val disasters: List<DisasterAlert> = emptyList(),
     val traffic: TrafficInfo = TrafficInfo(),
@@ -76,6 +79,7 @@ class TodayViewModel(application: Application) : AndroidViewModel(application) {
     val uiState: StateFlow<TodayUiState> = _uiState.asStateFlow()
 
     private var gpsJob: Job? = null
+    private var clockJob: Job? = null
     private var lastApiFetchMs = 0L
     private var lastFetchedLat = 6.9271
     private var lastFetchedLon = 79.8612
@@ -85,44 +89,70 @@ class TodayViewModel(application: Application) : AndroidViewModel(application) {
     private val triggeredDisasterIds = mutableSetOf<String>()
 
     init {
-        sensorEngine.start()
-
         viewModelScope.launch {
             preferences.collectLatest { prefs ->
                 soundEngine.isEnabled = prefs.clickSoundsEnabled
+                applyMasterPowerState(prefs.isAppRunning)
                 updateHomeDistance()
             }
         }
+    }
 
-        // Real-time 1-second clock & orbital update loop
-        viewModelScope.launch {
+    private fun applyMasterPowerState(running: Boolean) {
+        if (running) {
+            sensorEngine.start()
+            startClockLoop()
+            if (_uiState.value.hasLocationPermission && gpsJob == null) {
+                startGpsTracking()
+            }
+            if (!_uiState.value.weather.isLiveSynced) {
+                refreshEnvironment(force = true)
+            }
+        } else {
+            clockJob?.cancel()
+            clockJob = null
+            gpsJob?.cancel()
+            gpsJob = null
+            sensorEngine.stop()
+            LocationMonitorService.stop(app)
+            if (activeEmergencyAlert.value != null) {
+                DisasterAlarmService.silence(app)
+            }
+        }
+    }
+
+    private fun startClockLoop() {
+        if (clockJob?.isActive == true) return
+        clockJob = viewModelScope.launch {
             while (true) {
                 val nowZdt = ZonedDateTime.now(ZoneId.systemDefault())
                 val instant = nowZdt.toInstant()
+                val tel = sensorTelemetry.value
+                val lat = if (tel.hasGpsFix) tel.latitude else lastFetchedLat
+                val lon = if (tel.hasGpsFix) tel.longitude else lastFetchedLon
+
                 _uiState.update { state ->
                     state.copy(
                         now = nowZdt,
                         utcOffsetLabel = PlanetaryAstronomyEngine.formatZoneOffset(nowZdt.zone, instant),
                         planetaryBodies = PlanetaryAstronomyEngine.computeSolarSystem(instant),
+                        moonSkyPosition = PlanetaryAstronomyEngine.computeMoonSkyPosition(instant, lat, lon),
                         earthRotationDeg = PlanetaryAstronomyEngine.earthRotationAngleDeg(instant)
                     )
                 }
                 delay(1000L)
             }
         }
-
-        // Initial data fetch using default coordinates until GPS fix arrives
-        refreshEnvironment(force = true)
     }
 
     fun onPermissionsUpdated(hasLocation: Boolean, hasNotification: Boolean) {
         _uiState.update { it.copy(hasLocationPermission = hasLocation) }
-        if (hasLocation && gpsJob == null) {
+        val running = preferences.value.isAppRunning
+        if (running && hasLocation && gpsJob == null) {
             startGpsTracking()
         }
-        if (hasLocation && hasNotification && preferences.value.autoDepartureAlerts && preferences.value.homeLatitude != null) {
-            // Active monitoring inside app + optional foreground monitor
-            LocationMonitorServiceStartHelper.sync(app, true)
+        if (running && hasLocation && hasNotification && preferences.value.autoDepartureAlerts && preferences.value.homeLatitude != null) {
+            LocationMonitorService.start(app)
         }
     }
 
@@ -130,7 +160,9 @@ class TodayViewModel(application: Application) : AndroidViewModel(application) {
         gpsJob?.cancel()
         gpsJob = viewModelScope.launch(Dispatchers.IO) {
             gpsTracker.locationUpdatesFlow().collectLatest { loc ->
-                handleNewLocation(loc)
+                if (preferences.value.isAppRunning) {
+                    handleNewLocation(loc)
+                }
             }
         }
     }
@@ -146,7 +178,6 @@ class TodayViewModel(application: Application) : AndroidViewModel(application) {
             provider = loc.provider ?: "Fused GPS"
         )
 
-        // Auto-set initial Home location once if never configured
         val prefs = preferences.value
         val place = gpsTracker.reverseGeocode(loc.latitude, loc.longitude)
         lastPlaceName = place.displayName
@@ -168,19 +199,24 @@ class TodayViewModel(application: Application) : AndroidViewModel(application) {
             fetchAndApplyEnvironment(loc.latitude, loc.longitude, place.displayName, place.countryCode)
         }
 
-        // Update road & vehicle traffic telemetry
         val traffic = repository.queryRoadTraffic(
             lat = loc.latitude,
             lon = loc.longitude,
             speedMps = loc.speed,
             geocodedThoroughfare = place.thoroughfare
         )
-        _uiState.update { it.copy(traffic = traffic) }
+        _uiState.update {
+            it.copy(
+                traffic = traffic,
+                moonSkyPosition = PlanetaryAstronomyEngine.computeMoonSkyPosition(Instant.now(), loc.latitude, loc.longitude)
+            )
+        }
         updateHomeDistance()
         evaluateDepartureAlert()
     }
 
     fun refreshEnvironment(force: Boolean = true) {
+        if (!preferences.value.isAppRunning) return
         if (!force && System.currentTimeMillis() - lastApiFetchMs < 20_000L) return
         viewModelScope.launch(Dispatchers.IO) {
             _uiState.update { it.copy(isLoading = true) }
@@ -219,6 +255,7 @@ class TodayViewModel(application: Application) : AndroidViewModel(application) {
             moonIlluminationPercent = specialities.lunarIlluminationPercent,
             isDaylight = bundle.weather.isDaylight
         )
+        val moonSky = PlanetaryAstronomyEngine.computeMoonSkyPosition(nowInstant, lat, lon)
 
         _uiState.update {
             it.copy(
@@ -226,13 +263,13 @@ class TodayViewModel(application: Application) : AndroidViewModel(application) {
                 airPollution = bundle.airPollution,
                 lightPollution = lightPollution,
                 daySpecialities = specialities,
+                moonSkyPosition = moonSky,
                 disasters = bundle.disasters,
                 isLoading = false
             )
         }
 
-        // Trigger emergency alarm if a genuine severe natural disaster is detected
-        if (preferences.value.disasterAlarmEnabled) {
+        if (preferences.value.isAppRunning && preferences.value.disasterAlarmEnabled) {
             val emergency = bundle.disasters.firstOrNull {
                 it.severity == AlertSeverity.EMERGENCY && !triggeredDisasterIds.contains(it.id)
             }
@@ -263,7 +300,7 @@ class TodayViewModel(application: Application) : AndroidViewModel(application) {
 
     private suspend fun evaluateDepartureAlert() {
         val prefs = preferences.value
-        if (!prefs.autoDepartureAlerts) return
+        if (!prefs.isAppRunning || !prefs.autoDepartureAlerts) return
         val isOutside = _uiState.value.isOutsideHome
         val cooldownDone = System.currentTimeMillis() - prefs.lastDepartureAlertEpochMs > 3 * 60 * 60 * 1000L
         if (isOutside && cooldownDone) {
@@ -273,6 +310,19 @@ class TodayViewModel(application: Application) : AndroidViewModel(application) {
                 prefsRepo.recordDepartureAlertSent(System.currentTimeMillis())
             }
         }
+    }
+
+    fun toggleAppRunning() {
+        viewModelScope.launch {
+            val next = !preferences.value.isAppRunning
+            soundEngine.playToggle(next)
+            prefsRepo.setAppRunning(next)
+        }
+    }
+
+    fun recenterGyro() {
+        soundEngine.playClick()
+        sensorEngine.recenterGyro()
     }
 
     fun toggleDarkMode() {
@@ -307,8 +357,8 @@ class TodayViewModel(application: Application) : AndroidViewModel(application) {
             val next = !preferences.value.autoDepartureAlerts
             soundEngine.playToggle(next)
             prefsRepo.setAutoDepartureAlerts(next)
-            if (_uiState.value.hasLocationPermission) {
-                LocationMonitorServiceStartHelper.sync(app, next)
+            if (preferences.value.isAppRunning && _uiState.value.hasLocationPermission) {
+                if (next) LocationMonitorService.start(app) else LocationMonitorService.stop(app)
             }
         }
     }
@@ -385,15 +435,5 @@ class TodayViewModel(application: Application) : AndroidViewModel(application) {
     override fun onCleared() {
         sensorEngine.stop()
         super.onCleared()
-    }
-}
-
-private object LocationMonitorServiceStartHelper {
-    fun sync(app: TodayApplication, enable: Boolean) {
-        if (enable) {
-            com.example.location.LocationMonitorService.start(app)
-        } else {
-            com.example.location.LocationMonitorService.stop(app)
-        }
     }
 }

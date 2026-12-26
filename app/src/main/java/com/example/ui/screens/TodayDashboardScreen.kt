@@ -7,6 +7,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -34,10 +36,8 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Traffic
 import androidx.compose.material.icons.rounded.Umbrella
 import androidx.compose.material.icons.rounded.Warning
-import androidx.compose.material.icons.rounded.WaterDrop
 import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledTonalButton
@@ -63,23 +63,25 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.model.AlertSeverity
+import com.example.model.SensorTelemetry
 import com.example.model.TrafficLevel
 import com.example.model.UmbrellaStatus
 import com.example.model.UserPreferences
+import com.example.ui.components.MoonSkyTrackerCanvas
 import com.example.ui.components.Planetary3DCanvas
 import com.example.ui.components.WeatherDioramaCanvas
 import com.example.viewmodel.TodayUiState
 import java.time.format.DateTimeFormatter
+import java.util.Locale
 import kotlin.math.roundToInt
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun TodayDashboardScreen(
     uiState: TodayUiState,
     prefs: UserPreferences,
+    telemetry: SensorTelemetry,
     isDarkTheme: Boolean,
-    hardwareHumidity: Float?,
-    gravityX: Float,
-    gravityY: Float,
     onRequestLocationPermission: () -> Unit,
     onRefresh: () -> Unit,
     onToggleUnit: () -> Unit,
@@ -88,19 +90,19 @@ fun TodayDashboardScreen(
     onPlayClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val timeFormatter = DateTimeFormatter.ofPattern("HH:mm:ss")
-    val dateFormatter = DateTimeFormatter.ofPattern("EEEE, d MMMM yyyy")
+    val time12Formatter = DateTimeFormatter.ofPattern("hh:mm:ss", Locale.US)
+    val amPmFormatter = DateTimeFormatter.ofPattern("a", Locale.US)
+    val dateFormatter = DateTimeFormatter.ofPattern("EEEE, d MMMM yyyy", Locale.US)
 
     val tempDisplay = formatTemp(uiState.weather.temperatureC, prefs.useCelsius)
     val feelsDisplay = formatTemp(uiState.weather.feelsLikeC, prefs.useCelsius)
-    val displayHumidity = hardwareHumidity?.roundToInt() ?: uiState.weather.humidityPercent
+    val displayHumidity = telemetry.hardwareHumidityPercent?.roundToInt() ?: uiState.weather.humidityPercent
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Location permission prompt if needed
         if (!uiState.hasLocationPermission) {
             item {
                 Surface(
@@ -121,7 +123,7 @@ fun TodayDashboardScreen(
                                 color = MaterialTheme.colorScheme.onPrimaryContainer
                             )
                             Text(
-                                text = "For hyper-accurate weather, road traffic, and smart departure alerts.",
+                                text = "For live weather, Moon sky tracking, road traffic, and smart departure alerts.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
                             )
@@ -141,7 +143,7 @@ fun TodayDashboardScreen(
             }
         }
 
-        // 1. Minimalist Hero Clock + 3D Animated Weather Diorama
+        // 1. Hero 12-Hour AM/PM Clock + 3D Animated Weather Diorama
         item {
             Card(
                 shape = MaterialTheme.shapes.large,
@@ -152,7 +154,7 @@ fun TodayDashboardScreen(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(310.dp)
+                        .height(312.dp)
                 ) {
                     WeatherDioramaCanvas(
                         weatherType = uiState.weather.weatherType,
@@ -163,16 +165,15 @@ fun TodayDashboardScreen(
                         modifier = Modifier.fillMaxSize()
                     )
 
-                    // Gradient scrim for crisp legibility
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
                             .background(
                                 Brush.verticalGradient(
                                     colors = listOf(
-                                        Color.Black.copy(alpha = 0.34f),
+                                        Color.Black.copy(alpha = 0.36f),
                                         Color.Transparent,
-                                        Color.Black.copy(alpha = 0.56f)
+                                        Color.Black.copy(alpha = 0.58f)
                                     )
                                 )
                             )
@@ -184,7 +185,6 @@ fun TodayDashboardScreen(
                             .padding(18.dp),
                         verticalArrangement = Arrangement.SpaceBetween
                     ) {
-                        // Top Row: Location Pill + Refresh
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -192,7 +192,7 @@ fun TodayDashboardScreen(
                         ) {
                             Surface(
                                 shape = CircleShape,
-                                color = Color.Black.copy(alpha = 0.38f)
+                                color = Color.Black.copy(alpha = 0.40f)
                             ) {
                                 Row(
                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
@@ -231,25 +231,43 @@ fun TodayDashboardScreen(
                             }
                         }
 
-                        // Center: Hyper-accurate Real-Time Clock & Date
+                        // 12-Hour Time with explicit AM / PM badge
                         Column {
-                            Text(
-                                text = uiState.now.format(timeFormatter),
-                                style = MaterialTheme.typography.displayLarge.copy(
-                                    fontSize = 50.sp,
-                                    fontFeatureSettings = "tnum"
-                                ),
-                                color = Color.White,
-                                modifier = Modifier.testTag("live_clock_text")
-                            )
+                            Row(verticalAlignment = Alignment.Bottom) {
+                                Text(
+                                    text = uiState.now.format(time12Formatter),
+                                    style = MaterialTheme.typography.displayLarge.copy(
+                                        fontSize = 46.sp,
+                                        fontFeatureSettings = "tnum"
+                                    ),
+                                    color = Color.White,
+                                    modifier = Modifier.testTag("live_clock_text")
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = Color(0xFF38BDF8).copy(alpha = 0.28f),
+                                    border = BorderStroke(1.dp, Color(0xFF7DD3FC).copy(alpha = 0.65f)),
+                                    modifier = Modifier.padding(bottom = 8.dp)
+                                ) {
+                                    Text(
+                                        text = uiState.now.format(amPmFormatter).uppercase(Locale.US),
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color.White,
+                                        modifier = Modifier
+                                            .padding(horizontal = 9.dp, vertical = 3.dp)
+                                            .testTag("live_clock_ampm")
+                                    )
+                                }
+                            }
                             Text(
                                 text = "${uiState.now.format(dateFormatter)} · ${uiState.utcOffsetLabel}",
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = Color.White.copy(alpha = 0.9f)
+                                color = Color.White.copy(alpha = 0.92f)
                             )
                         }
 
-                        // Bottom Row: Temperature + Condition + Wind
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -314,7 +332,7 @@ fun TodayDashboardScreen(
             }
         }
 
-        // 2. Grab an Umbrella or Not Hero Pill
+        // 2. Grab an Umbrella or Not Pill
         item {
             val umbrellaNeeded = uiState.weather.umbrellaStatus == UmbrellaStatus.GRAB_UMBRELLA ||
                 uiState.weather.umbrellaStatus == UmbrellaStatus.STRONG_WIND_RAINCOAT
@@ -366,7 +384,274 @@ fun TodayDashboardScreen(
             }
         }
 
-        // 3. Today's Hourly Mini-Timeline
+        // 3. Elevated, High-Clarity TODAY SPECIALITIES Card (Poya, Holidays, Observances, Season)
+        item {
+            val spec = uiState.daySpecialities
+            Card(
+                shape = MaterialTheme.shapes.large,
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("day_specialities_card")
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Rounded.AutoAwesome,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.secondary
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Today's Specialities",
+                                style = MaterialTheme.typography.headlineMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.primaryContainer
+                        ) {
+                            Text(
+                                text = "Day ${spec.dayOfYear}/${spec.totalDaysInYear}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+
+                    // Prominent Sri Lankan Poya Day Spotlight
+                    Surface(
+                        shape = MaterialTheme.shapes.medium,
+                        color = if (spec.isPoyaToday) {
+                            MaterialTheme.colorScheme.secondaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.surfaceVariant
+                        },
+                        border = BorderStroke(
+                            1.dp,
+                            if (spec.isPoyaToday) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = if (spec.isPoyaToday) "🌕" else "🌙",
+                                fontSize = 26.sp
+                            )
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = if (spec.isPoyaToday) {
+                                        "SRI LANKAN POYA DAY · ${spec.todayPoyaName}"
+                                    } else {
+                                        "Next Sri Lankan Poya · ${spec.nextPoyaName}"
+                                    },
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = if (spec.isPoyaToday) {
+                                        "Full Moon Public Holiday · Lunar Illumination ${spec.lunarIlluminationPercent}%"
+                                    } else {
+                                        "In ${spec.daysUntilNextPoya} days (${spec.nextPoyaDate}) · Now ${spec.lunarPhaseName} (${spec.lunarIlluminationPercent}%)"
+                                    },
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+
+                    // Clear Holiday & International Day Badges
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        spec.publicHolidays.forEach { holiday ->
+                            SpecialityBadge(
+                                icon = Icons.Rounded.Celebration,
+                                text = holiday,
+                                containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onTertiaryContainer
+                            )
+                        }
+                        spec.internationalSpecialities.forEach { item ->
+                            SpecialityBadge(
+                                icon = Icons.Rounded.AutoAwesome,
+                                text = item,
+                                containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                        }
+                        SpecialityBadge(
+                            icon = Icons.Rounded.CalendarToday,
+                            text = spec.seasonLabel,
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                            contentColor = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+
+                    // Clear Daylight Sunrise -> Sunset & Year Progress
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "Sunrise ${uiState.weather.sunriseText}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.secondary
+                        )
+                        Text(
+                            text = "Sunset ${uiState.weather.sunsetText}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    LinearProgressIndicator(
+                        progress = { spec.dayOfYear.toFloat() / spec.totalDaysInYear.toFloat() },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(6.dp)
+                            .clip(CircleShape)
+                    )
+                }
+            }
+        }
+
+        // 4. Real-Time Moon Place (GPS + Gyroscope) & Planetary Preview Card
+        item {
+            val moon = uiState.moonSkyPosition
+            Card(
+                shape = MaterialTheme.shapes.large,
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable {
+                        onPlayClick()
+                        onOpenCosmos()
+                    }
+                    .testTag("moon_gps_gyro_card")
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(106.dp)
+                            .clip(RoundedCornerShape(18.dp))
+                    ) {
+                        MoonSkyTrackerCanvas(
+                            moonPos = moon,
+                            deviceAzimuthDeg = telemetry.compassHeadingDeg,
+                            devicePitchDeg = telemetry.devicePitchDeg,
+                            deviceRollDeg = telemetry.deviceRollDeg,
+                            gyroX = telemetry.gyroX,
+                            gyroY = telemetry.gyroY
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(14.dp))
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text(
+                            text = "Real-Time Moon Place",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "${moon.azimuthDeg.roundToInt()}° ${moon.azimuthCardinal} · Alt ${if (moon.altitudeDeg >= 0) "+" else ""}${moon.altitudeDeg.roundToInt()}°",
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Text(
+                            text = if (moon.isAboveHorizon) "Visible Above Horizon · ${moon.phaseName}" else "Below Horizon · ${moon.phaseName}",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = "GPS + Gyro Active · Tap for 3D Solar System",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.secondary
+                        )
+                    }
+                }
+            }
+        }
+
+        // 5. Gyroscope-Synced Mini 3D Planetary Preview
+        item {
+            Card(
+                shape = MaterialTheme.shapes.large,
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable {
+                        onPlayClick()
+                        onOpenCosmos()
+                    }
+                    .testTag("planetary_preview_card")
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(96.dp)
+                            .clip(RoundedCornerShape(18.dp))
+                    ) {
+                        Planetary3DCanvas(
+                            planets = uiState.planetaryBodies,
+                            earthRotationDeg = uiState.earthRotationDeg,
+                            lunarAgeDays = uiState.daySpecialities.lunarAgeDays,
+                            gyroYawDeg = telemetry.gyroYawDeg,
+                            gyroPitchDeg = telemetry.gyroPitchDeg,
+                            gyroRollDeg = telemetry.gyroRollDeg,
+                            gravityX = telemetry.gravityX,
+                            gravityY = telemetry.gravityY,
+                            focusEarthMoon = false,
+                            zoomScale = 0.95f
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(14.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "3D Planetary System (Gyro)",
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = "Tilt/rotate phone to orbit · Earth ${uiState.earthRotationDeg.roundToInt()}°",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Text(
+                            text = "Pitch ${telemetry.gyroPitchDeg.roundToInt()}° · Yaw ${telemetry.gyroYawDeg.roundToInt()}°",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        }
+
+        // 6. Hourly 12-Hour AM/PM Mini-Timeline
         if (uiState.weather.hourly.isNotEmpty()) {
             item {
                 LazyRow(
@@ -401,151 +686,7 @@ fun TodayDashboardScreen(
             }
         }
 
-        // 4. Mini Real-Time 3D Planetary Preview Card (Tap to open Cosmos)
-        item {
-            Card(
-                shape = MaterialTheme.shapes.large,
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable {
-                        onPlayClick()
-                        onOpenCosmos()
-                    }
-                    .testTag("planetary_preview_card")
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(104.dp)
-                            .clip(RoundedCornerShape(18.dp))
-                    ) {
-                        Planetary3DCanvas(
-                            planets = uiState.planetaryBodies,
-                            earthRotationDeg = uiState.earthRotationDeg,
-                            lunarAgeDays = uiState.daySpecialities.lunarAgeDays,
-                            gravityX = gravityX,
-                            gravityY = gravityY,
-                            focusEarthMoon = false,
-                            zoomScale = 0.95f
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(14.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Real-Time Planetary System",
-                            style = MaterialTheme.typography.titleMedium
-                        )
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = "Lunar Phase: ${uiState.daySpecialities.lunarPhaseName} (${uiState.daySpecialities.lunarIlluminationPercent}%)",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                        Text(
-                            text = "Earth Rotation: ${uiState.earthRotationDeg.roundToInt()}° · Tap for 3D Orrery",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            }
-        }
-
-        // 5. Today Specialities, Sri Lankan Poya Day & Holidays
-        item {
-            val spec = uiState.daySpecialities
-            Card(
-                shape = MaterialTheme.shapes.large,
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("day_specialities_card")
-            ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = Icons.Rounded.NightsStay,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.secondary
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Today Specialities & Poya Calendar", style = MaterialTheme.typography.titleLarge)
-                    }
-
-                    // Sri Lankan Poya Day Highlight
-                    Surface(
-                        shape = MaterialTheme.shapes.small,
-                        color = if (spec.isPoyaToday) {
-                            MaterialTheme.colorScheme.secondaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.surfaceVariant
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(modifier = Modifier.padding(12.dp)) {
-                            Text(
-                                text = if (spec.isPoyaToday) {
-                                    "🌕 Today is ${spec.todayPoyaName}"
-                                } else {
-                                    "🌙 Sri Lankan Poya: ${spec.nextPoyaName}"
-                                },
-                                style = MaterialTheme.typography.titleMedium
-                            )
-                            Text(
-                                text = if (spec.isPoyaToday) {
-                                    "Full Moon Poya Public Holiday in Sri Lanka"
-                                } else {
-                                    "In ${spec.daysUntilNextPoya} days (${spec.nextPoyaDate})"
-                                },
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-
-                    if (spec.publicHolidays.isNotEmpty()) {
-                        spec.publicHolidays.forEach { holiday ->
-                            InfoChipRow(
-                                icon = Icons.Rounded.Celebration,
-                                label = "Holiday",
-                                value = holiday
-                            )
-                        }
-                    }
-
-                    spec.internationalSpecialities.forEach { item ->
-                        InfoChipRow(
-                            icon = Icons.Rounded.AutoAwesome,
-                            label = "Observance",
-                            value = item
-                        )
-                    }
-
-                    InfoChipRow(
-                        icon = Icons.Rounded.CalendarToday,
-                        label = "Day ${spec.dayOfYear}/${spec.totalDaysInYear}",
-                        value = "${spec.seasonLabel} · Sunrise ${uiState.weather.sunriseText} / Sunset ${uiState.weather.sunsetText}"
-                    )
-                    LinearProgressIndicator(
-                        progress = { spec.dayOfYear.toFloat() / spec.totalDaysInYear.toFloat() },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(6.dp)
-                            .clip(CircleShape)
-                    )
-                }
-            }
-        }
-
-        // 6. Road Traffic & Vehicle Context
+        // 7. Road Traffic & Vehicle Context
         item {
             val traffic = uiState.traffic
             val trafficColor = when (traffic.congestionLevel) {
@@ -604,7 +745,7 @@ fun TodayDashboardScreen(
             }
         }
 
-        // 7. Air Pollution, Light Pollution & Atmosphere Metrics Grid
+        // 8. Air Pollution, Light Pollution, Humidity & UV Metrics Grid
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -649,7 +790,7 @@ fun TodayDashboardScreen(
             }
         }
 
-        // 8. Disaster Watch Summary Strip
+        // 9. Disaster Watch Summary Strip
         item {
             val topDisaster = uiState.disasters.firstOrNull()
             val hasEmergency = uiState.disasters.any { it.severity == AlertSeverity.EMERGENCY }
@@ -717,29 +858,33 @@ fun TodayDashboardScreen(
 }
 
 @Composable
-private fun InfoChipRow(
+private fun SpecialityBadge(
     icon: ImageVector,
-    label: String,
-    value: String
+    text: String,
+    containerColor: Color,
+    contentColor: Color
 ) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.Top
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = containerColor
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.primary,
-            modifier = Modifier
-                .padding(top = 2.dp)
-                .size(16.dp)
-        )
-        Spacer(modifier = Modifier.width(8.dp))
-        Text(
-            text = "$label: $value",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurface
-        )
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = contentColor,
+                modifier = Modifier.size(15.dp)
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+                text = text,
+                style = MaterialTheme.typography.labelLarge,
+                color = contentColor
+            )
+        }
     }
 }
 

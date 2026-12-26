@@ -2,6 +2,7 @@ package com.example.astro
 
 import com.example.model.DaySpecialities
 import com.example.model.LightPollutionData
+import com.example.model.MoonSkyPosition
 import com.example.model.PlanetaryBodyState
 import java.time.Instant
 import java.time.LocalDate
@@ -9,7 +10,10 @@ import java.time.Month
 import java.time.ZoneId
 import java.time.temporal.ChronoUnit
 import kotlin.math.PI
+import kotlin.math.asin
+import kotlin.math.atan2
 import kotlin.math.cos
+import kotlin.math.floor
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
@@ -139,7 +143,7 @@ object PlanetaryAstronomyEngine {
     fun computeLunarMetrics(instant: Instant): Triple<Double, Int, String> {
         val daysSinceRef = (instant.epochSecond - NEW_MOON_EPOCH_SECONDS) / 86400.0
         val cycles = daysSinceRef / SYNODIC_MONTH_DAYS
-        val fraction = cycles - kotlin.math.floor(cycles)
+        val fraction = cycles - floor(cycles)
         val ageDays = fraction * SYNODIC_MONTH_DAYS
         val illumination = (((1.0 - cos(2.0 * PI * fraction)) / 2.0) * 100.0).roundToInt().coerceIn(0, 100)
 
@@ -154,6 +158,66 @@ object PlanetaryAstronomyEngine {
             else -> "Waning Crescent"
         }
         return Triple(ageDays, illumination, phaseName)
+    }
+
+    /**
+     * Computes real-time Moon Azimuth & Altitude in the observer's local sky using GPS lat/lon + UTC.
+     * Based on low-precision geocentric lunar ephemeris (Meeus / Schlyter) ~0.3° accuracy.
+     */
+    fun computeMoonSkyPosition(
+        instant: Instant,
+        latitudeDeg: Double,
+        longitudeDeg: Double
+    ): MoonSkyPosition {
+        val d = (instant.epochSecond - J2000_UNIX_SECONDS) / 86400.0
+        val (ageDays, illumination, phaseName) = computeLunarMetrics(instant)
+
+        val l0 = normalizeDeg(218.316 + 13.176396 * d) // Mean longitude
+        val mMoon = normalizeDeg(134.963 + 13.064993 * d) // Mean anomaly
+        val f = normalizeDeg(93.272 + 13.229350 * d) // Mean distance from ascending node
+
+        val mRad = Math.toRadians(mMoon)
+        val fRad = Math.toRadians(f)
+
+        val eclLon = Math.toRadians(l0 + 6.289 * sin(mRad))
+        val eclLat = Math.toRadians(5.128 * sin(fRad))
+        val distanceKm = (385001.0 - 20905.0 * cos(mRad)).roundToInt()
+
+        val obliquity = Math.toRadians(23.4393 - 0.0000004 * d)
+
+        // Ecliptic to Equatorial (RA, Dec)
+        val sinDec = sin(eclLat) * cos(obliquity) + cos(eclLat) * sin(obliquity) * sin(eclLon)
+        val decRad = asin(sinDec.coerceIn(-1.0, 1.0))
+
+        val yRa = sin(eclLon) * cos(obliquity) - kotlin.math.tan(eclLat) * sin(obliquity)
+        val xRa = cos(eclLon)
+        val raDeg = normalizeDeg(Math.toDegrees(atan2(yRa, xRa)))
+
+        // Local Sidereal Time (LST) from GMST + observer GPS longitude
+        val gmstDeg = earthRotationAngleDeg(instant)
+        val lstDeg = normalizeDeg(gmstDeg + longitudeDeg)
+        val hourAngleRad = Math.toRadians(normalizeDeg(lstDeg - raDeg))
+
+        val latRad = Math.toRadians(latitudeDeg)
+
+        // Equatorial to Horizontal (Altitude, Azimuth)
+        val sinAlt = sin(latRad) * sin(decRad) + cos(latRad) * cos(decRad) * cos(hourAngleRad)
+        val altDeg = Math.toDegrees(asin(sinAlt.coerceIn(-1.0, 1.0)))
+
+        val yAz = -sin(hourAngleRad)
+        val xAz = kotlin.math.tan(decRad) * cos(latRad) - sin(latRad) * cos(hourAngleRad)
+        val azDeg = normalizeDeg(Math.toDegrees(atan2(yAz, xAz)))
+
+        return MoonSkyPosition(
+            azimuthDeg = azDeg,
+            altitudeDeg = altDeg,
+            azimuthCardinal = cardinal8(azDeg),
+            isAboveHorizon = altDeg >= 0.0,
+            illuminationPercent = illumination,
+            phaseName = phaseName,
+            ageDays = ageDays,
+            distanceKm = distanceKm
+        )
     }
 
     fun computeDaySpecialities(
@@ -374,5 +438,16 @@ object PlanetaryAstronomyEngine {
     fun formatZoneOffset(zoneId: ZoneId = ZoneId.systemDefault(), instant: Instant = Instant.now()): String {
         val offset = zoneId.rules.getOffset(instant)
         return "UTC${offset.id}"
+    }
+
+    private fun normalizeDeg(deg: Double): Double {
+        val r = deg % 360.0
+        return if (r < 0) r + 360.0 else r
+    }
+
+    private fun cardinal8(deg: Double): String {
+        val dirs = listOf("N", "NE", "E", "SE", "S", "SW", "W", "NW")
+        val idx = ((deg / 45.0).roundToInt()) % 8
+        return dirs[idx]
     }
 }

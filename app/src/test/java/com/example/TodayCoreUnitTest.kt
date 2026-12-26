@@ -62,4 +62,17 @@ class TodayCoreUnitTest {
         assertTrue(hotMsg!!.first.contains("Drink more water today", ignoreCase = true))
         assertTrue(hotMsg.second.contains("Stay Safe 🥰"))
     }
+
+    @Test
+    fun moonSkyPosition_computesValidAzimuthAndAltitude() {
+        val moon = PlanetaryAstronomyEngine.computeMoonSkyPosition(
+            instant = Instant.now(),
+            latitudeDeg = 6.9271,
+            longitudeDeg = 79.8612
+        )
+        assertTrue(moon.azimuthDeg in 0.0..360.0)
+        assertTrue(moon.altitudeDeg in -90.0..90.0)
+        assertTrue(moon.distanceKm in 350000..410000)
+        assertTrue(moon.azimuthCardinal.isNotBlank())
+    }
 }
