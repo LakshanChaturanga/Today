@@ -1,0 +1,6 @@
+{
+  "name": "Today",
+  "description": "Minimalist 3D real-time weather, planetary orrery, Sri Lankan Poya & holiday calendar, live device sensors, road traffic, and emergency disaster alert app created by Lakshan Chaturanga.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,15 @@
+<resources>
+    <string name="app_name">Today</string>
+    <string name="creator_credit">Created by Lakshan Chaturanga</string>
+    <string name="nav_today">Today</string>
+    <string name="nav_cosmos">Cosmos</string>
+    <string name="nav_sensors">Sensors</string>
+    <string name="nav_alerts">Alerts</string>
+    <string name="cd_toggle_theme">Toggle dark or light theme</string>
+    <string name="cd_toggle_sound">Toggle click sounds</string>
+    <string name="cd_refresh_data">Refresh live weather and telemetry</string>
+    <string name="cd_silence_alarm">Silence emergency alarm</string>
+    <string name="cd_planetary_canvas">Interactive 3D real-time planetary system</string>
+    <string name="cd_weather_canvas">Live 3D animated weather scene</string>
+    <string name="cd_gyro_cube">Live 3D gyroscope and gravity attitude indicator</string>
+</resources>
